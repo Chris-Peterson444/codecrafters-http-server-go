@@ -33,7 +33,7 @@ func main() {
 
 	// Ignore Data. Send back "HTTP/1.1 200 OK\r\n\r\n" and close connection.
 
-	_, err = conn.Write([]byte("http/1.1 200 OK\r\n\r\n"))
+	_, err = conn.Write([]byte("HTTP/1.1 200 OK\r\n\r\n"))
 	if err != nil {
 		fmt.Println("Error writing to connectiong: ", err.Error())
 		os.Exit(1)
