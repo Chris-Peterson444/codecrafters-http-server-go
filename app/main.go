@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 )
 
 // Ensures gofmt doesn't remove the "net" and "os" imports above (feel free to remove this!)
@@ -11,6 +12,8 @@ var (
 	_ = net.Listen
 	_ = os.Exit
 )
+
+const CRLF = "\r\n"
 
 func main() {
 	// You can use print statements as follows for debugging, they'll be visible when running tests.
@@ -31,9 +34,26 @@ func main() {
 	}
 	fmt.Printf("Accepted connection from: %v\n", conn.LocalAddr())
 
-	// Ignore Data. Send back "HTTP/1.1 200 OK\r\n\r\n" and close connection.
+	buffer := make([]byte, 2048)
+	n, err := conn.Read(buffer)
+	if err != nil {
+		fmt.Printf("Error reading socket: %v", err)
+	}
 
-	_, err = conn.Write([]byte("HTTP/1.1 200 OK\r\n\r\n"))
+	request := string(buffer[:n])
+	fmt.Printf("Recieved Data: %q\n", request)
+	lines := strings.Split(request, CRLF)
+	path := strings.Split(lines[0], " ")[1]
+
+	var res string
+	switch path {
+	case "/":
+		res = "HTTP/1.1 200 OK\r\n\r\n"
+	default:
+		res = "HTTP/1.1 404 Not Found\r\n\r\n"
+	}
+
+	_, err = conn.Write([]byte(res))
 	if err != nil {
 		fmt.Println("Error writing to connectiong: ", err.Error())
 		os.Exit(1)
