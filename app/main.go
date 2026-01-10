@@ -109,7 +109,7 @@ type Response struct {
 
 func (m *Response) String() string {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("%v %v %v \r\n", m.Proto, m.StatusCode, m.Message))
+	sb.WriteString(fmt.Sprintf("%v %v %v\r\n", m.Proto, m.StatusCode, m.Message))
 	for key, value := range m.Headers {
 		sb.WriteString(fmt.Sprintf("%v: %v\r\n", key, value))
 	}
