@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -18,6 +19,18 @@ const (
 	GET  Method = "GET"
 	POST Method = "POST"
 )
+
+var RESP_NOTFOUND *Response = &Response{
+	Proto:      "HTTP/1.1",
+	StatusCode: 404,
+	Message:    "Not Found",
+}
+
+var RESP_OK *Response = &Response{
+	Proto:      "HTTP/1.1",
+	StatusCode: 202,
+	Message:    "OK",
+}
 
 type Request struct {
 	Type       string
@@ -220,11 +233,7 @@ func echoHandler(req *Request, conn net.Conn) error {
 		},
 		Body: message,
 	}
-	_, err := conn.Write([]byte(response.String()))
-	if err != nil {
-		return fmt.Errorf("Error writing echo response: %v", err.Error())
-	}
-	return nil
+	return send(conn, response)
 }
 
 func userAgentHandler(req *Request, conn net.Conn) error {
@@ -240,45 +249,45 @@ func userAgentHandler(req *Request, conn net.Conn) error {
 		},
 		Body: message,
 	}
-	_, err := conn.Write([]byte(response.String()))
-	if err != nil {
-		return fmt.Errorf("Error writing echo response: %v", err.Error())
-	}
-	return nil
+	return send(conn, response)
 }
 
-func filesHandler(req *Request, conn net.Conn) error {
+func (s *Server) filesHandler(req *Request, conn net.Conn) error {
 	urlSections := strings.Split(req.URL, "/")
-	_ = urlSections[len(urlSections)-1]
-
-	// response := &Response{
-	// 	Proto:      "HTTP/1.1",
-	// 	StatusCode: 200,
-	// 	Message:    "OK",
-	// 	Headers: map[string]string{
-	// 		"Content-Type":   "text/plain",
-	// 		"Content-Length": strconv.Itoa(len(message)),
-	// 	},
-	// 	Body: message,
-	// }
-	// _, err := conn.Write([]byte(response.String()))
-	// if err != nil {
-	// 	return fmt.Errorf("Error writing echo response: %v", err.Error())
-	// }
-	return nil
+	if len(urlSections) != 3 {
+		return send(conn, RESP_NOTFOUND)
+	}
+	file := urlSections[2]
+	path := filepath.Join(s.fileDir, file)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Printf("error reading file: %v\n", err)
+		return send(conn, RESP_NOTFOUND)
+	}
+	response := &Response{
+		Proto:      "HTTP/1.1",
+		StatusCode: 200,
+		Message:    "OK",
+		Headers: map[string]string{
+			"Content-Type":   "application/octet-stream",
+			"Content-Length": strconv.Itoa(len(data)),
+		},
+		Body: string(data),
+	}
+	return send(conn, response)
 }
 
 func rootHandler(_ *Request, conn net.Conn) error {
-	_, err := conn.Write([]byte("HTTP/1.1 200 OK\r\n\r\n"))
-	if err != nil {
-		return fmt.Errorf("Error writing to connection: %v", err.Error())
-	}
-	conn.Close()
-	return nil
+	return send(conn, RESP_OK)
 }
 
 func defaultHandler(_ *Request, conn net.Conn) error {
-	_, err := conn.Write([]byte("HTTP/1.1 404 Not  Found\r\n\r\n"))
+	return send(conn, RESP_NOTFOUND)
+}
+
+func send(conn net.Conn, resp *Response) error {
+	fmt.Printf("about to send: %q\n", resp.String())
+	_, err := conn.Write([]byte(resp.String()))
 	if err != nil {
 		return fmt.Errorf("Error writing to connection: %v", err.Error())
 	}
@@ -297,6 +306,8 @@ func (s *Server) handleConnection(conn net.Conn) error {
 
 	if len(urlSections) < 2 || urlSections[1] == "" {
 		path = "/"
+	} else {
+		path = urlSections[1]
 	}
 
 	handler, ok := s.handlers[path]
@@ -324,7 +335,7 @@ func main() {
 	)
 	server.registerHandler("echo", echoHandler)
 	server.registerHandler("user-agent", userAgentHandler)
-	server.registerHandler("files", filesHandler)
+	server.registerHandler("files", server.filesHandler)
 
 	err := server.ListenAndServe()
 	if err != nil {
