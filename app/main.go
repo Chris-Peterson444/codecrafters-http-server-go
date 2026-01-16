@@ -138,6 +138,25 @@ func echoHandler(req *Request, conn net.Conn) error {
 	return nil
 }
 
+func userAgentHandler(req *Request, conn net.Conn) error {
+	message := req.Headers["User-Agent"]
+	response := &Response{
+		Proto:      "HTTP/1.1",
+		StatusCode: 200,
+		Message:    "OK",
+		Headers: map[string]string{
+			"Content-Type":   "text/plain",
+			"Content-Length": strconv.Itoa(len(message)),
+		},
+		Body: message,
+	}
+	_, err := conn.Write([]byte(response.String()))
+	if err != nil {
+		return fmt.Errorf("Error writing echo response: %v", err.Error())
+	}
+	return nil
+}
+
 func handleConnection(conn net.Conn) error {
 	req, err := newRequest(conn)
 	if err != nil {
@@ -149,6 +168,8 @@ func handleConnection(conn net.Conn) error {
 	switch {
 	case strings.HasPrefix(req.URL, "/echo/"):
 		return echoHandler(req, conn)
+	case req.URL == "/user-agent":
+		return userAgentHandler(req, conn)
 	case req.URL == "/":
 		res = "HTTP/1.1 200 OK\r\n\r\n"
 	default:
