@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -42,7 +43,7 @@ func (r *Request) String() string {
 	return sb.String()
 }
 
-func newRequest(conn net.Conn) (*Request, error) {
+func newIncomingRequest(conn net.Conn) (*Request, error) {
 	buffer := make([]byte, 2048)
 	n, err := conn.Read(buffer)
 	if err != nil {
@@ -113,6 +114,99 @@ func (m *Response) String() string {
 	return sb.String()
 }
 
+type handleFunc func(req *Request, conn net.Conn) error
+
+type Server struct {
+	fileDir  string
+	handlers map[string]handleFunc
+	listener net.Listener
+	address  string
+	port     string
+
+	err error
+}
+
+type serverOption func(s *Server)
+
+func WithFileDir(dir string) serverOption {
+	return func(s *Server) {
+		s.fileDir = dir
+	}
+}
+
+func WithPort(p int) serverOption {
+	return func(s *Server) {
+		if p < 0 {
+			s.err = fmt.Errorf("port cannot be negative: %d", p)
+			return
+		}
+		s.port = strconv.Itoa(p)
+	}
+}
+
+func NewServer(options ...serverOption) *Server {
+	server := &Server{
+		fileDir:  "",
+		handlers: make(map[string]handleFunc),
+		address:  "0.0.0.0",
+		port:     "8080",
+	}
+
+	for _, opt := range options {
+		opt(server)
+	}
+
+	server.handlers["/"] = rootHandler
+
+	return server
+}
+
+func (s *Server) registerHandler(url string, handler handleFunc) error {
+	if s == nil {
+		return errors.New(`cannot register handler to nil server`)
+	}
+	if s.handlers == nil {
+		s.handlers = make(map[string]handleFunc)
+	}
+	// TODO: Log this better.
+	if _, ok := s.handlers[url]; ok {
+		fmt.Printf("warning: overwriting existing handler for endpoint %q\n", url)
+	}
+
+	s.handlers[url] = handler
+	return nil
+}
+
+func (s *Server) ListenAndServe() error {
+	if s.err != nil {
+		return s.err
+	}
+	address := s.address + ":" + s.port
+	l, err := net.Listen("tcp", address)
+	if err != nil {
+		return fmt.Errorf("Failed to bind to port %v", s.port)
+	}
+
+	for {
+		conn, err := l.Accept()
+		if err != nil {
+			fmt.Println("Error accepting connection: ", err.Error())
+			os.Exit(1)
+		}
+		fmt.Printf("Accepted connection from: %v\n", conn.LocalAddr())
+
+		go func() {
+			err = s.handleConnection(conn)
+			if err != nil {
+				fmt.Println("Error handling connection: ", err.Error())
+				// os.Exit(1)
+			}
+		}()
+	}
+
+	// return nil
+}
+
 func echoHandler(req *Request, conn net.Conn) error {
 	path := strings.Split(req.URL, "/")
 	message := path[len(path)-1]
@@ -174,53 +268,43 @@ func filesHandler(req *Request, conn net.Conn) error {
 	return nil
 }
 
-func handleConnection(conn net.Conn) error {
-	req, err := newRequest(conn)
-	if err != nil {
-		fmt.Println("Error creating request: ", err.Error())
-		os.Exit(1)
-	}
-
-	var res string
-	switch {
-	case strings.HasPrefix(req.URL, "/echo/"):
-		return echoHandler(req, conn)
-	case req.URL == "/user-agent":
-		return userAgentHandler(req, conn)
-	case strings.HasPrefix(req.URL, "/files/"):
-		return filesHandler(req, conn)
-	case req.URL == "/":
-		res = "HTTP/1.1 200 OK\r\n\r\n"
-	default:
-		res = "HTTP/1.1 404 Not Found\r\n\r\n"
-	}
-
-	_, err = conn.Write([]byte(res))
+func rootHandler(_ *Request, conn net.Conn) error {
+	_, err := conn.Write([]byte("HTTP/1.1 200 OK\r\n\r\n"))
 	if err != nil {
 		return fmt.Errorf("Error writing to connection: %v", err.Error())
 	}
 	conn.Close()
-
 	return nil
 }
 
-func serve(listener net.Listener) {
-	for {
-		conn, err := listener.Accept()
-		if err != nil {
-			fmt.Println("Error accepting connection: ", err.Error())
-			os.Exit(1)
-		}
-		fmt.Printf("Accepted connection from: %v\n", conn.LocalAddr())
-
-		go func() {
-			err = handleConnection(conn)
-			if err != nil {
-				fmt.Println("Error handling connection: ", err.Error())
-				// os.Exit(1)
-			}
-		}()
+func defaultHandler(_ *Request, conn net.Conn) error {
+	_, err := conn.Write([]byte("HTTP/1.1 404 Not  Found\r\n\r\n"))
+	if err != nil {
+		return fmt.Errorf("Error writing to connection: %v", err.Error())
 	}
+	conn.Close()
+	return nil
+}
+
+func (s *Server) handleConnection(conn net.Conn) error {
+	req, err := newIncomingRequest(conn)
+	if err != nil {
+		fmt.Println("Error creating request: ", err.Error())
+		os.Exit(1)
+	}
+	urlSections := strings.Split(req.URL, "/")
+	path := ""
+
+	if len(urlSections) < 2 || urlSections[1] == "" {
+		path = "/"
+	}
+
+	handler, ok := s.handlers[path]
+	if !ok {
+		return defaultHandler(req, conn)
+	}
+
+	return handler(req, conn)
 }
 
 func main() {
@@ -234,11 +318,17 @@ func main() {
 
 	fmt.Printf("Will look for files in %q\n", directory)
 
-	l, err := net.Listen("tcp", "0.0.0.0:4221")
+	server := NewServer(
+		WithPort(4221),
+		WithFileDir(directory),
+	)
+	server.registerHandler("echo", echoHandler)
+	server.registerHandler("user-agent", userAgentHandler)
+	server.registerHandler("files", filesHandler)
+
+	err := server.ListenAndServe()
 	if err != nil {
-		fmt.Println("Failed to bind to port 4221")
+		fmt.Printf("error during execution: %v", err)
 		os.Exit(1)
 	}
-
-	serve(l)
 }
