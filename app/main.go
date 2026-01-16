@@ -158,6 +158,27 @@ func userAgentHandler(req *Request, conn net.Conn) error {
 	return nil
 }
 
+func filesHandler(req *Request, conn net.Conn) error {
+	urlSections := strings.Split(req.URL, "/")
+	_ = urlSections[len(urlSections)-1]
+
+	// response := &Response{
+	// 	Proto:      "HTTP/1.1",
+	// 	StatusCode: 200,
+	// 	Message:    "OK",
+	// 	Headers: map[string]string{
+	// 		"Content-Type":   "text/plain",
+	// 		"Content-Length": strconv.Itoa(len(message)),
+	// 	},
+	// 	Body: message,
+	// }
+	// _, err := conn.Write([]byte(response.String()))
+	// if err != nil {
+	// 	return fmt.Errorf("Error writing echo response: %v", err.Error())
+	// }
+	return nil
+}
+
 func handleConnection(conn net.Conn) error {
 	req, err := newRequest(conn)
 	if err != nil {
@@ -171,6 +192,8 @@ func handleConnection(conn net.Conn) error {
 		return echoHandler(req, conn)
 	case req.URL == "/user-agent":
 		return userAgentHandler(req, conn)
+	case strings.HasPrefix(req.URL, "/files/"):
+		return filesHandler(req, conn)
 	case req.URL == "/":
 		res = "HTTP/1.1 200 OK\r\n\r\n"
 	default:
@@ -208,8 +231,6 @@ func serve(listener net.Listener) {
 func main() {
 	// You can use print statements as follows for debugging, they'll be visible when running tests.
 	fmt.Println("Logs from your program will appear here!")
-
-	// TODO: Uncomment the code below to pass the first stage
 
 	l, err := net.Listen("tcp", "0.0.0.0:4221")
 	if err != nil {
