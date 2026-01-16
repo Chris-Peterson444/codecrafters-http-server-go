@@ -1,17 +1,12 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"net"
 	"os"
 	"strconv"
 	"strings"
-)
-
-// Ensures gofmt doesn't remove the "net" and "os" imports above (feel free to remove this!)
-var (
-	_ = net.Listen
-	_ = os.Exit
 )
 
 const CRLF = "\r\n"
@@ -231,6 +226,13 @@ func serve(listener net.Listener) {
 func main() {
 	// You can use print statements as follows for debugging, they'll be visible when running tests.
 	fmt.Println("Logs from your program will appear here!")
+
+	var directory string
+	flag.StringVar(&directory, "directory", "/", "directory for files")
+
+	flag.Parse()
+
+	fmt.Printf("Will look for files in %q\n", directory)
 
 	l, err := net.Listen("tcp", "0.0.0.0:4221")
 	if err != nil {
