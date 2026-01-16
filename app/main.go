@@ -140,6 +140,7 @@ func echoHandler(req *Request, conn net.Conn) error {
 
 func userAgentHandler(req *Request, conn net.Conn) error {
 	message := req.Headers["User-Agent"]
+	message = strings.Trim(message, " ")
 	response := &Response{
 		Proto:      "HTTP/1.1",
 		StatusCode: 200,
