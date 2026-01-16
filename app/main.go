@@ -28,7 +28,7 @@ var RESP_NOTFOUND *Response = &Response{
 
 var RESP_OK *Response = &Response{
 	Proto:      "HTTP/1.1",
-	StatusCode: 202,
+	StatusCode: 200,
 	Message:    "OK",
 }
 
