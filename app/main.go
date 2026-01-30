@@ -190,6 +190,13 @@ func (s *Server) registerHandler(url string, handler handleFunc) error {
 	return nil
 }
 
+func handleConnection(server *Server, conn net.Conn) {
+	err := server.handleConnection(conn)
+	if err != nil {
+		fmt.Println("Error handling connection: ", err.Error())
+	}
+}
+
 func (s *Server) ListenAndServe() error {
 	if s.err != nil {
 		return s.err
@@ -204,20 +211,11 @@ func (s *Server) ListenAndServe() error {
 		conn, err := l.Accept()
 		if err != nil {
 			fmt.Println("Error accepting connection: ", err.Error())
-			os.Exit(1)
+		} else {
+			fmt.Printf("Accepted connection from: %v\n", conn.LocalAddr())
+			go handleConnection(s, conn)
 		}
-		fmt.Printf("Accepted connection from: %v\n", conn.LocalAddr())
-
-		go func() {
-			err = s.handleConnection(conn)
-			if err != nil {
-				fmt.Println("Error handling connection: ", err.Error())
-				// os.Exit(1)
-			}
-		}()
 	}
-
-	// return nil
 }
 
 func echoHandler(req *Request, conn net.Conn) error {
@@ -252,13 +250,13 @@ func userAgentHandler(req *Request, conn net.Conn) error {
 	return send(conn, response)
 }
 
-func (s *Server) filesHandler(req *Request, conn net.Conn) error {
+func filesHandlerGET(req *Request, conn net.Conn, serverFilesPath string) error {
 	urlSections := strings.Split(req.URL, "/")
 	if len(urlSections) != 3 {
 		return send(conn, RESP_NOTFOUND)
 	}
 	file := urlSections[2]
-	path := filepath.Join(s.fileDir, file)
+	path := filepath.Join(serverFilesPath, file)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		fmt.Printf("error reading file: %v\n", err)
@@ -275,6 +273,10 @@ func (s *Server) filesHandler(req *Request, conn net.Conn) error {
 		Body: string(data),
 	}
 	return send(conn, response)
+}
+
+func (s *Server) filesHandler(req *Request, conn net.Conn) error {
+	return filesHandlerGET(req, conn, s.fileDir)
 }
 
 func rootHandler(_ *Request, conn net.Conn) error {
@@ -310,9 +312,10 @@ func (s *Server) handleConnection(conn net.Conn) error {
 		path = urlSections[1]
 	}
 
+	var handler handleFunc
 	handler, ok := s.handlers[path]
 	if !ok {
-		return defaultHandler(req, conn)
+		handler = defaultHandler
 	}
 
 	return handler(req, conn)
