@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -39,7 +40,7 @@ type Request struct {
 	ProtoMajor int
 	ProtoMinor int
 	Headers    map[string]string
-	Body       string
+	Body       []byte
 }
 
 func (r *Request) String() string {
@@ -52,7 +53,7 @@ func (r *Request) String() string {
 		sb.WriteString(fmt.Sprintf("%v: %v\r\n", key, value))
 	}
 	sb.WriteString("\r\n\n")
-	sb.WriteString(r.Body)
+	sb.WriteString(string(r.Body))
 	return sb.String()
 }
 
@@ -93,17 +94,37 @@ func newIncomingRequest(conn net.Conn) (*Request, error) {
 	}
 
 	request.Headers = make(map[string]string)
-	for i := 1; i < len(lines); i++ {
-		if lines[i] == "" {
-			continue
-		}
+	i := 1
+	for i < len(lines) && lines[i] != "" {
+		fmt.Printf("checking header: %q\n", lines[i])
 		header := strings.SplitN(lines[i], ":", 2)
 		request.Headers[header[0]] = header[1]
+		i += 1
+	}
+
+	if l, ok := request.Headers["Content-Length"]; ok {
+		length, err := strconv.Atoi(strings.TrimSpace(l))
+		if err != nil {
+			return nil, fmt.Errorf("cannot get body length: %v", err)
+		}
+		// Convert to remaining body bytes.
+		bodyString := lines[i:]
+		bodyBytes := convertToBytes(bodyString)
+		request.Body = make([]byte, length)
+		copy(request.Body, bodyBytes)
 	}
 
 	fmt.Printf("Creating the following request: \n%q\n", request.String())
 
 	return &request, nil
+}
+
+func convertToBytes(body []string) []byte {
+	var buf bytes.Buffer
+	for _, line := range body {
+		buf.WriteString(line)
+	}
+	return buf.Bytes()
 }
 
 type Response struct {
@@ -250,6 +271,26 @@ func userAgentHandler(req *Request, conn net.Conn) error {
 	return send(conn, response)
 }
 
+func filesHandlerPOST(req *Request, conn net.Conn, serverFilesPath string) error {
+	urlSections := strings.Split(req.URL, "/")
+	if len(urlSections) != 3 {
+		return send(conn, RESP_NOTFOUND)
+	}
+	file := urlSections[2]
+	path := filepath.Join(serverFilesPath, file)
+	err := os.WriteFile(path, req.Body, 0777)
+	if err != nil {
+		fmt.Printf("error writing file: %v\n", err)
+		return send(conn, RESP_NOTFOUND)
+	}
+	response := &Response{
+		Proto:      "HTTP/1.1",
+		StatusCode: 201,
+		Message:    "Created",
+	}
+	return send(conn, response)
+}
+
 func filesHandlerGET(req *Request, conn net.Conn, serverFilesPath string) error {
 	urlSections := strings.Split(req.URL, "/")
 	if len(urlSections) != 3 {
@@ -276,7 +317,14 @@ func filesHandlerGET(req *Request, conn net.Conn, serverFilesPath string) error 
 }
 
 func (s *Server) filesHandler(req *Request, conn net.Conn) error {
-	return filesHandlerGET(req, conn, s.fileDir)
+	switch req.Type {
+	case "GET":
+		return filesHandlerGET(req, conn, s.fileDir)
+	case "POST":
+		return filesHandlerPOST(req, conn, s.fileDir)
+	default:
+		return send(conn, RESP_NOTFOUND)
+	}
 }
 
 func rootHandler(_ *Request, conn net.Conn) error {
@@ -300,8 +348,8 @@ func send(conn net.Conn, resp *Response) error {
 func (s *Server) handleConnection(conn net.Conn) error {
 	req, err := newIncomingRequest(conn)
 	if err != nil {
-		fmt.Println("Error creating request: ", err.Error())
-		os.Exit(1)
+		conn.Close()
+		return fmt.Errorf("Error creating request: %v", err)
 	}
 	urlSections := strings.Split(req.URL, "/")
 	path := ""
