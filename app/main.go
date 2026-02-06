@@ -372,7 +372,7 @@ func (s *Server) handleConnection(conn net.Conn) error {
 	// TODO: Actual compression.
 	value, ok := req.Headers["Accept-Encoding"]
 	if ok {
-		encodings := strings.Fields(strings.TrimSpace(value))
+		encodings := strings.Split(strings.TrimSpace(value), ", ")
 		if slices.Contains(encodings, "gzip") {
 			resp.Headers["Content-Encoding"] = "gzip"
 		}
