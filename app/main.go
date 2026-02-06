@@ -350,12 +350,10 @@ func defaultHandler(_ *Request, conn net.Conn) *Response {
 
 func send(conn net.Conn, resp *Response) error {
 	fmt.Printf("about to send: %q\n", resp.String())
-	// _, err := conn.Write([]byte(resp.String()))
 	_, err := conn.Write(resp.Build())
 	if err != nil {
 		return fmt.Errorf("Error writing to connection: %v", err.Error())
 	}
-	conn.Close()
 	return nil
 }
 
