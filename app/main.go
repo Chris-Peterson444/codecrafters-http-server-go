@@ -70,9 +70,6 @@ func newIncomingRequest(conn net.Conn) (*Request, error) {
 	// Read first line.
 	requestLine, err := reader.ReadString('\n')
 	requestLine = strings.Trim(requestLine, CRLF)
-	if len(requestLine) != 3 {
-		return nil, fmt.Errorf("expected 3 components of request, recieved %d", len(requestLine))
-	}
 
 	requestLineParts := strings.Split(requestLine, " ")
 	if len(requestLineParts) != 3 {
