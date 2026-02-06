@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -148,7 +149,7 @@ func (m *Response) String() string {
 	return sb.String()
 }
 
-type handleFunc func(req *Request, conn net.Conn) error
+type handleFunc func(req *Request, conn net.Conn) *Response
 
 type Server struct {
 	fileDir  string
@@ -239,7 +240,7 @@ func (s *Server) ListenAndServe() error {
 	}
 }
 
-func echoHandler(req *Request, conn net.Conn) error {
+func echoHandler(req *Request, conn net.Conn) *Response {
 	path := strings.Split(req.URL, "/")
 	message := path[len(path)-1]
 	response := &Response{
@@ -252,10 +253,10 @@ func echoHandler(req *Request, conn net.Conn) error {
 		},
 		Body: message,
 	}
-	return send(conn, response)
+	return response
 }
 
-func userAgentHandler(req *Request, conn net.Conn) error {
+func userAgentHandler(req *Request, conn net.Conn) *Response {
 	message := req.Headers["User-Agent"]
 	message = strings.Trim(message, " ")
 	response := &Response{
@@ -268,40 +269,40 @@ func userAgentHandler(req *Request, conn net.Conn) error {
 		},
 		Body: message,
 	}
-	return send(conn, response)
+	return response
 }
 
-func filesHandlerPOST(req *Request, conn net.Conn, serverFilesPath string) error {
+func filesHandlerPOST(req *Request, conn net.Conn, serverFilesPath string) *Response {
 	urlSections := strings.Split(req.URL, "/")
 	if len(urlSections) != 3 {
-		return send(conn, RESP_NOTFOUND)
+		return RESP_NOTFOUND
 	}
 	file := urlSections[2]
 	path := filepath.Join(serverFilesPath, file)
 	err := os.WriteFile(path, req.Body, 0777)
 	if err != nil {
 		fmt.Printf("error writing file: %v\n", err)
-		return send(conn, RESP_NOTFOUND)
+		return RESP_NOTFOUND
 	}
 	response := &Response{
 		Proto:      "HTTP/1.1",
 		StatusCode: 201,
 		Message:    "Created",
 	}
-	return send(conn, response)
+	return response
 }
 
-func filesHandlerGET(req *Request, conn net.Conn, serverFilesPath string) error {
+func filesHandlerGET(req *Request, conn net.Conn, serverFilesPath string) *Response {
 	urlSections := strings.Split(req.URL, "/")
 	if len(urlSections) != 3 {
-		return send(conn, RESP_NOTFOUND)
+		return RESP_NOTFOUND
 	}
 	file := urlSections[2]
 	path := filepath.Join(serverFilesPath, file)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		fmt.Printf("error reading file: %v\n", err)
-		return send(conn, RESP_NOTFOUND)
+		return RESP_NOTFOUND
 	}
 	response := &Response{
 		Proto:      "HTTP/1.1",
@@ -313,26 +314,26 @@ func filesHandlerGET(req *Request, conn net.Conn, serverFilesPath string) error 
 		},
 		Body: string(data),
 	}
-	return send(conn, response)
+	return response
 }
 
-func (s *Server) filesHandler(req *Request, conn net.Conn) error {
+func (s *Server) filesHandler(req *Request, conn net.Conn) *Response {
 	switch req.Type {
 	case "GET":
 		return filesHandlerGET(req, conn, s.fileDir)
 	case "POST":
 		return filesHandlerPOST(req, conn, s.fileDir)
 	default:
-		return send(conn, RESP_NOTFOUND)
+		return RESP_NOTFOUND
 	}
 }
 
-func rootHandler(_ *Request, conn net.Conn) error {
-	return send(conn, RESP_OK)
+func rootHandler(_ *Request, conn net.Conn) *Response {
+	return RESP_OK
 }
 
-func defaultHandler(_ *Request, conn net.Conn) error {
-	return send(conn, RESP_NOTFOUND)
+func defaultHandler(_ *Request, conn net.Conn) *Response {
+	return RESP_NOTFOUND
 }
 
 func send(conn net.Conn, resp *Response) error {
@@ -366,7 +367,18 @@ func (s *Server) handleConnection(conn net.Conn) error {
 		handler = defaultHandler
 	}
 
-	return handler(req, conn)
+	resp := handler(req, conn)
+
+	// TODO: Actual compression.
+	value, ok := req.Headers["Accept-Encoding"]
+	if ok {
+		encodings := strings.Fields(strings.TrimSpace(value))
+		if slices.Contains(encodings, "gzip") {
+			resp.Headers["Content-Encoding"] = "gzip"
+		}
+	}
+
+	return send(conn, resp)
 }
 
 func main() {
