@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"errors"
 	"flag"
 	"fmt"
@@ -135,7 +136,7 @@ type Response struct {
 	StatusCode int
 	Message    string
 	Headers    map[string]string
-	Body       string
+	Body       []byte
 }
 
 func (m *Response) String() string {
@@ -145,8 +146,19 @@ func (m *Response) String() string {
 		sb.WriteString(fmt.Sprintf("%v: %v\r\n", key, value))
 	}
 	sb.WriteString("\r\n")
-	sb.WriteString(m.Body)
+	// sb.WriteString(string(m.Body))
 	return sb.String()
+}
+
+func (m *Response) Build() []byte {
+	var bb bytes.Buffer
+	bb.WriteString(fmt.Sprintf("%v %v %v\r\n", m.Proto, m.StatusCode, m.Message))
+	for key, value := range m.Headers {
+		bb.WriteString(fmt.Sprintf("%v: %v\r\n", key, value))
+	}
+	bb.WriteString("\r\n")
+	bb.Write(m.Body)
+	return bb.Bytes()
 }
 
 type handleFunc func(req *Request, conn net.Conn) *Response
@@ -251,7 +263,7 @@ func echoHandler(req *Request, conn net.Conn) *Response {
 			"Content-Type":   "text/plain",
 			"Content-Length": strconv.Itoa(len(message)),
 		},
-		Body: message,
+		Body: []byte(message),
 	}
 	return response
 }
@@ -267,7 +279,7 @@ func userAgentHandler(req *Request, conn net.Conn) *Response {
 			"Content-Type":   "text/plain",
 			"Content-Length": strconv.Itoa(len(message)),
 		},
-		Body: message,
+		Body: []byte(message),
 	}
 	return response
 }
@@ -312,7 +324,7 @@ func filesHandlerGET(req *Request, conn net.Conn, serverFilesPath string) *Respo
 			"Content-Type":   "application/octet-stream",
 			"Content-Length": strconv.Itoa(len(data)),
 		},
-		Body: string(data),
+		Body: data,
 	}
 	return response
 }
@@ -338,7 +350,8 @@ func defaultHandler(_ *Request, conn net.Conn) *Response {
 
 func send(conn net.Conn, resp *Response) error {
 	fmt.Printf("about to send: %q\n", resp.String())
-	_, err := conn.Write([]byte(resp.String()))
+	// _, err := conn.Write([]byte(resp.String()))
+	_, err := conn.Write(resp.Build())
 	if err != nil {
 		return fmt.Errorf("Error writing to connection: %v", err.Error())
 	}
@@ -375,6 +388,17 @@ func (s *Server) handleConnection(conn net.Conn) error {
 		encodings := strings.Split(strings.TrimSpace(value), ", ")
 		if slices.Contains(encodings, "gzip") {
 			resp.Headers["Content-Encoding"] = "gzip"
+			var compressed bytes.Buffer
+			gz := gzip.NewWriter(&compressed)
+			newSize, err := gz.Write(resp.Body)
+			if err != nil {
+				return fmt.Errorf("error writing to compressed body: %v", err)
+			}
+			if err := gz.Close(); err != nil {
+				return fmt.Errorf("error closing compressed body: %v", err)
+			}
+			resp.Body = compressed.Bytes()
+			resp.Headers["Content-Length"] = strconv.Itoa(newSize)
 		}
 	}
 
