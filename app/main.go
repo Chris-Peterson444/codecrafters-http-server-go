@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"errors"
@@ -22,6 +23,8 @@ const (
 	GET  Method = "GET"
 	POST Method = "POST"
 )
+
+var ConnClosedErr = errors.New(`connection closed`)
 
 var RESP_NOTFOUND *Response = &Response{
 	Proto:      "HTTP/1.1",
@@ -60,17 +63,18 @@ func (r *Request) String() string {
 }
 
 func newIncomingRequest(conn net.Conn) (*Request, error) {
-	buffer := make([]byte, 2048)
-	n, err := conn.Read(buffer)
-	if err != nil {
-		fmt.Printf("Error reading socket: %v", err)
-	}
-	// TODO: Handle Content-Length header.
 	var request Request
-	data := string(buffer[:n])
-	fmt.Printf("Recieved Data: %q\n", data)
-	lines := strings.Split(data, CRLF)
-	requestLineParts := strings.Split(lines[0], " ")
+
+	reader := bufio.NewReader(conn)
+
+	// Read first line.
+	requestLine, err := reader.ReadString('\n')
+	requestLine = strings.Trim(requestLine, CRLF)
+	if len(requestLine) != 3 {
+		return nil, fmt.Errorf("expected 3 components of request, recieved %d", len(requestLine))
+	}
+
+	requestLineParts := strings.Split(requestLine, " ")
 	if len(requestLineParts) != 3 {
 		return nil, fmt.Errorf("expected 3 components of request, recieved %d", len(requestLineParts))
 	}
@@ -95,25 +99,36 @@ func newIncomingRequest(conn net.Conn) (*Request, error) {
 		}
 	}
 
+	// Read headers.
 	request.Headers = make(map[string]string)
-	i := 1
-	for i < len(lines) && lines[i] != "" {
-		fmt.Printf("checking header: %q\n", lines[i])
-		header := strings.SplitN(lines[i], ":", 2)
-		request.Headers[header[0]] = header[1]
-		i += 1
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		if line == "" {
+			break
+		}
+		h := strings.SplitN(line, ":", 2)
+		request.Headers[h[0]] = h[1]
 	}
 
-	if l, ok := request.Headers["Content-Length"]; ok {
-		length, err := strconv.Atoi(strings.TrimSpace(l))
+	// Read body, if any.
+	contentLengthHeader, ok := request.Headers["Content-Length"]
+	if ok {
+
+		length, err := strconv.Atoi(strings.TrimSpace(contentLengthHeader))
 		if err != nil {
-			return nil, fmt.Errorf("cannot get body length: %v", err)
+			return nil, fmt.Errorf("cannot convert content length to int: %v", err)
 		}
-		// Convert to remaining body bytes.
-		bodyString := lines[i:]
-		bodyBytes := convertToBytes(bodyString)
-		request.Body = make([]byte, length)
-		copy(request.Body, bodyBytes)
+
+		body := make([]byte, length)
+		_, err = reader.Read(body)
+		if err != nil {
+			return nil, fmt.Errorf("cannot read body: %v", err)
+		}
+
+		request.Body = body
 	}
 
 	fmt.Printf("Creating the following request: \n%q\n", request.String())
@@ -225,9 +240,14 @@ func (s *Server) registerHandler(url string, handler handleFunc) error {
 }
 
 func handleConnection(server *Server, conn net.Conn) {
-	err := server.handleConnection(conn)
-	if err != nil {
-		fmt.Println("Error handling connection: ", err.Error())
+	for {
+		err := server.handleConnection(conn)
+		if errors.Is(err, ConnClosedErr) {
+			return
+		}
+		if err != nil {
+			fmt.Println("Error handling connection: ", err.Error())
+		}
 	}
 }
 
