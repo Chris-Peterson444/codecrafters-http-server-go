@@ -114,7 +114,9 @@ func newIncomingRequest(conn net.Conn) (*Request, error) {
 			break
 		}
 		h := strings.SplitN(line, ":", 2)
-		request.Headers[h[0]] = h[1]
+		key := h[0]
+		value := strings.TrimSpace(h[1])
+		request.Headers[key] = value
 	}
 
 	// Read body, if any.
@@ -138,14 +140,6 @@ func newIncomingRequest(conn net.Conn) (*Request, error) {
 	fmt.Printf("Creating the following request: \n%q\n", request.String())
 
 	return &request, nil
-}
-
-func convertToBytes(body []string) []byte {
-	var buf bytes.Buffer
-	for _, line := range body {
-		buf.WriteString(line)
-	}
-	return buf.Bytes()
 }
 
 type Response struct {
@@ -428,7 +422,23 @@ func (s *Server) handleConnection(conn net.Conn) error {
 		}
 	}
 
-	return send(conn, resp)
+	var doClose bool
+	if value, ok := req.Headers["Connection"]; ok && value == "close" {
+		doClose = true
+		resp.Headers["Connection"] = "close"
+	}
+
+	err = send(conn, resp)
+	if err != nil {
+		return err
+	}
+
+	if doClose {
+		conn.Close()
+		return &ConnClosedError{}
+	}
+
+	return nil
 }
 
 func main() {
