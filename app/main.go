@@ -24,7 +24,13 @@ const (
 	POST Method = "POST"
 )
 
-var ConnClosedErr = errors.New(`connection closed`)
+type ConnClosedError struct {
+	msg string
+}
+
+func (e *ConnClosedError) Error() string {
+	return e.msg
+}
 
 var RESP_NOTFOUND *Response = &Response{
 	Proto:      "HTTP/1.1",
@@ -103,6 +109,7 @@ func newIncomingRequest(conn net.Conn) (*Request, error) {
 		if err != nil {
 			return nil, err
 		}
+		line = strings.Trim(line, CRLF)
 		if line == "" {
 			break
 		}
@@ -239,7 +246,8 @@ func (s *Server) registerHandler(url string, handler handleFunc) error {
 func handleConnection(server *Server, conn net.Conn) {
 	for {
 		err := server.handleConnection(conn)
-		if errors.Is(err, ConnClosedErr) {
+		var closeErr *ConnClosedError
+		if errors.As(err, &closeErr) {
 			return
 		}
 		if err != nil {
@@ -378,7 +386,9 @@ func (s *Server) handleConnection(conn net.Conn) error {
 	req, err := newIncomingRequest(conn)
 	if err != nil {
 		conn.Close()
-		return fmt.Errorf("Error creating request: %v", err)
+		return &ConnClosedError{
+			msg: fmt.Sprintf("Error creating request: %v", err),
+		}
 	}
 	urlSections := strings.Split(req.URL, "/")
 	path := ""
