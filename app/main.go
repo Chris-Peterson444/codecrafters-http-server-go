@@ -387,18 +387,19 @@ func (s *Server) handleConnection(conn net.Conn) error {
 	if ok {
 		encodings := strings.Split(strings.TrimSpace(value), ", ")
 		if slices.Contains(encodings, "gzip") {
-			resp.Headers["Content-Encoding"] = "gzip"
 			var compressed bytes.Buffer
 			gz := gzip.NewWriter(&compressed)
-			newSize, err := gz.Write(resp.Body)
-			if err != nil {
+
+			if _, err := gz.Write(resp.Body); err != nil {
 				return fmt.Errorf("error writing to compressed body: %v", err)
 			}
 			if err := gz.Close(); err != nil {
 				return fmt.Errorf("error closing compressed body: %v", err)
 			}
+
 			resp.Body = compressed.Bytes()
-			resp.Headers["Content-Length"] = strconv.Itoa(newSize)
+			resp.Headers["Content-Length"] = strconv.Itoa(len(resp.Body))
+			resp.Headers["Content-Encoding"] = "gzip"
 		}
 	}
 
